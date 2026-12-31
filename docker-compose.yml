@@ -1,0 +1,14 @@
+services:
+  odin:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "8765:8765"
+    env_file:
+      - .env
+    environment:
+      ODIN_ENV: production
+    volumes:
+      - odin-data:/root/.odin
+volumes:
+  odin-data:

@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: odin-offline-exam-doubt-solver
+    runtime: docker
+    plan: standard
+    healthCheckPath: /health
+    envVars:
+      - key: ODIN_ENV
+        value: production
+      - key: ODIN_TOPIC
+        value: offline-exam-doubt-solver
+      - key: ODIN_API_KEY
+        generateValue: true
+    disk:
+      name: odin-data
+      mountPath: /root/.odin
+      sizeGB: 10
+# RAM note: this AI (Qwen3 4B) wants about 8 GB RAM.
+# Slow or OOM on this plan? Upgrade the instance size - nothing else
+# changes. Free 512 MB tiers cannot run a real model.

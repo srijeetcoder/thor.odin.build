@@ -1,0 +1,30 @@
+app = "odin-offline-exam-doubt-solver"
+primary_region = "sin"
+
+[build]
+
+[env]
+  ODIN_ENV = "production"
+  ODIN_TOPIC = "offline-exam-doubt-solver"
+
+[http_service]
+  internal_port = 8765
+  force_https = true
+  auto_stop_machines = "off"
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    grace_period = "120s"
+    interval = "30s"
+    method = "GET"
+    path = "/health"
+    timeout = "5s"
+
+[[vm]]
+  memory = "8gb"
+  cpu_kind = "shared"
+  cpus = 2
+
+[[mounts]]
+  source = "odin_data"
+  destination = "/root/.odin"
