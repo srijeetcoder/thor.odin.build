@@ -5,9 +5,20 @@ Inside: your AI (ai.odin - knowledge + adapter, no keys, no base
 weights), a Dockerfile and start.py. On the server Odin imports the
 AI, downloads llama.cpp + the model (Qwen3 4B, about
 8 GB RAM wanted) by itself, then serves the API on $PORT with an
-API key required. Health check: GET /health.
+API key required. Health check: GET /health answers immediately
+while the model downloads in the background; GET /ready turns 200
+only when the AI can answer (asks before that get a clean 503).
 
-## Pick ONE host (2-3 clicks each)
+## Automated (default)
+`odin deploy online THOR` then pick a host: Odin checks your
+GitHub account, creates/pushes the repo (Git LFS automatically when
+ai.odin is over 95 MB), deploys via the provider API/CLI when
+credentials exist (otherwise opens the exact prefilled page),
+generates ODIN_API_KEY, polls /health, and updates your Vercel
+frontend env + redeploys with `--frontend <folder>`. Finish a
+browser deploy with `--url https://your-service-url`.
+
+## Pick ONE host manually (2-3 clicks each)
 
 ### Render - https://dashboard.render.com/blueprints
 1. Push this folder to a GitHub repo (one repo, nothing else needed).
@@ -47,4 +58,7 @@ base URL https://your-odin-server-url/v1, model = odin.
 Qwen3 4B wants about 8 GB RAM online. Free 512 MB
 tiers will fail or crawl - physics, not a bug. Free hackathon demo:
 `odin share THOR --public` from your PC. First boot downloads the
-model once (a few minutes); the persistent volume keeps it.
+model once (a few minutes) in the background - /health is live from
+the first seconds, so the host health check cannot time out on it;
+watch progress in the deploy logs or GET /health (state/percent).
+The persistent volume keeps the model for later boots.
