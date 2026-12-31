@@ -1,0 +1,16 @@
+{
+  "format": "odin-ai-parts",
+  "version": 1,
+  "size": 124355385,
+  "sha256": "5ffe309cc4f60ceb483ef36bda5890068abfc0b18ba19d4aba7e65cb8eb973e0",
+  "parts": [
+    {
+      "name": "ai.odin.part001",
+      "size": 67108864
+    },
+    {
+      "name": "ai.odin.part002",
+      "size": 57246521
+    }
+  ]
+}

@@ -6,6 +6,8 @@ primary_region = "sin"
 [env]
   ODIN_ENV = "production"
   ODIN_TOPIC = "offline-exam-doubt-solver"
+  ODIN_HOME = "/data/.odin"
+  ODIN_MODEL = "Qwen3 4B"
 
 [http_service]
   internal_port = 8765
@@ -27,4 +29,4 @@ primary_region = "sin"
 
 [[mounts]]
   source = "odin_data"
-  destination = "/root/.odin"
+  destination = "/data"

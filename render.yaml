@@ -9,11 +9,15 @@ services:
         value: production
       - key: ODIN_TOPIC
         value: offline-exam-doubt-solver
+      - key: ODIN_HOME
+        value: /data/.odin
+      - key: ODIN_MODEL
+        value: "Qwen3 4B"
       - key: ODIN_API_KEY
         generateValue: true
     disk:
       name: odin-data
-      mountPath: /root/.odin
+      mountPath: /data
       sizeGB: 10
 # RAM note: this AI (Qwen3 4B) wants about 8 GB RAM.
 # Slow or OOM on this plan? Upgrade the instance size - nothing else

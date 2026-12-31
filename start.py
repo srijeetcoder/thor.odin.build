@@ -8,9 +8,11 @@ logs. GET /health is liveness (always 200 once bound, with ready/state);
 GET /ready is 200 only when the real Odin API is answering internally.
 API requests before ready get a clean 503, then are proxied to Odin.
 """
+import hashlib
 import http.client
 import json
 import os
+import shutil
 import threading
 import time
 import traceback
@@ -20,9 +22,21 @@ from pathlib import Path
 
 os.environ.setdefault("ODIN_ENV", "production")
 os.environ.setdefault("ODIN_NO_AUTO_SETUP", "1")
+os.environ.setdefault("ODIN_NO_MODEL_FALLBACK", "1")
+# Persistent volume: model + AI must survive redeploys and have room.
+# Railway/Render/Fly volume mounts at /data (see DEPLOY.md); without a
+# volume /data is still writable container disk, just not persistent.
+os.environ.setdefault("ODIN_HOME", "/data/.odin")
+try:
+    Path(os.environ["ODIN_HOME"]).mkdir(parents=True, exist_ok=True)
+    _probe = Path(os.environ["ODIN_HOME"]) / ".write-test"
+    _probe.write_text("ok"); _probe.unlink()
+except OSError:
+    os.environ["ODIN_HOME"] = str(Path.home() / ".odin")
 os.environ.setdefault("PYTHONUNBUFFERED", "1")
 
 TOPIC = os.environ.get("ODIN_TOPIC", "offline-exam-doubt-solver")
+EXPECTED_MODEL = os.environ.get("ODIN_MODEL", "Qwen3 4B")
 PUBLIC_PORT = int(os.environ.get("PORT", "8765"))
 INTERNAL_PORT = int(os.environ.get("ODIN_INTERNAL_PORT", "18765"))
 if INTERNAL_PORT == PUBLIC_PORT:
@@ -58,7 +72,104 @@ def snapshot():
             "downloaded_bytes": done, "total_bytes": total,
             "download_percent": round(done * 100 / total, 1) if total else None,
             "elapsed_seconds": int(time.time() - STARTED),
+            "expected_model": EXPECTED_MODEL,
+            "odin_home": os.environ.get("ODIN_HOME", ""),
+            "disk_free_bytes": _disk_free(),
             "error": data.get("error", "")}
+
+
+def _disk_free():
+    try:
+        return shutil.disk_usage(os.environ.get("ODIN_HOME", "/data")).free
+    except OSError:
+        return None
+
+
+def _is_lfs_pointer(path):
+    try:
+        return b"git-lfs.github.com" in Path(path).read_bytes()[:200]
+    except OSError:
+        return False
+
+
+def prepare_ai_file():
+    """Return a real ai.odin path, reassembling chunked parts.
+
+    Railway/Docker builds do not fetch Git LFS, so a large export ships
+    as ai.odin.part001... + ai.odin.parts.json (plain git blobs) and is
+    joined here with size + sha256 verification. An LFS pointer with no
+    parts is a hard, clearly-logged error - never a silent fallback."""
+    import zipfile
+    here = Path(__file__).resolve().parent
+    single = here / "ai.odin"
+    manifest_file = here / "ai.odin.parts.json"
+    if single.is_file() and not _is_lfs_pointer(single):
+        try:
+            with zipfile.ZipFile(single) as z:
+                if "manifest.json" in z.namelist():
+                    return single
+        except Exception:
+            pass
+    if manifest_file.is_file():
+        manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+        dest_dir = Path(os.environ["ODIN_HOME"]); dest_dir.mkdir(parents=True, exist_ok=True)
+        dest = dest_dir / "ai.odin"
+        if dest.is_file() and dest.stat().st_size == manifest.get("size"):
+            digest = hashlib.sha256(dest.read_bytes()).hexdigest()
+            if digest == manifest.get("sha256"):
+                log(f"ai.odin already reassembled ({dest.stat().st_size // 1048576} MB, sha256 ok)")
+                return dest
+        log(f"reassembling ai.odin from {len(manifest.get('parts', []))} chunked parts...")
+        digest = hashlib.sha256(); written = 0
+        tmp = dest.with_name("ai.odin.rebuilding")
+        with tmp.open("wb") as out:
+            for part in manifest.get("parts", []):
+                data = (here / part["name"]).read_bytes()
+                if len(data) != part.get("size"):
+                    raise RuntimeError(f"part {part['name']} is {len(data)} bytes, expected {part.get('size')}")
+                out.write(data); digest.update(data); written += len(data)
+        if written != manifest.get("size") or digest.hexdigest() != manifest.get("sha256"):
+            tmp.unlink(missing_ok=True)
+            raise RuntimeError("reassembled ai.odin failed size/sha256 verification")
+        tmp.replace(dest)
+        with zipfile.ZipFile(dest) as z:
+            if "manifest.json" not in z.namelist():
+                raise RuntimeError("reassembled ai.odin has no manifest.json")
+        log(f"ai.odin reassembled and verified ({written // 1048576} MB)")
+        return dest
+    if single.is_file() and _is_lfs_pointer(single):
+        raise RuntimeError(
+            "ai.odin in this image is only a Git LFS pointer (Railway/Docker "
+            "builds do not fetch LFS). Rerun `odin deploy online` with the "
+            "current Odin - it ships chunked parts - and redeploy.")
+    raise RuntimeError("ai.odin (or its chunked parts) is missing from the deploy image")
+
+
+def _cleanup_disk(cli, keep_model_file):
+    """Free server disk before the model download: pip cache, the share
+    tunnel (useless online), partials and models that are not this AI's
+    (e.g. a stray Qwen3 0.6B partial from an earlier broken deploy)."""
+    freed = 0
+    targets = [Path.home() / ".cache" / "pip",
+               cli.HOME / "bin" / "cloudflared",
+               cli.HOME / "bin" / "cloudflared.exe"]
+    models_dir = cli.HOME / "models"
+    if models_dir.is_dir():
+        for f in models_dir.iterdir():
+            if f.is_file() and f.name != keep_model_file and f.name != keep_model_file + ".part":
+                targets.append(f)
+    for target in targets:
+        try:
+            if target.is_dir():
+                freed += sum(f.stat().st_size for f in target.rglob("*") if f.is_file())
+                shutil.rmtree(target, ignore_errors=True)
+            elif target.exists():
+                freed += target.stat().st_size; target.unlink()
+        except OSError:
+            pass
+    if freed:
+        log(f"disk cleanup freed {freed / 1048576:.0f} MB")
+    return freed
 
 
 def _watch_download(part, expected, stop):
@@ -104,7 +215,11 @@ def bootstrap():
             project = cli.HOME / "topics" / TOPIC / "project.json"
             if not project.is_file():
                 set_state("importing", "importing ai.odin (knowledge + adapter)")
-                cli.import_ai("ai.odin", force=True)
+                ai_file = prepare_ai_file()
+                if not cli.import_ai(str(ai_file), force=True):
+                    raise RuntimeError(
+                        f"ai.odin import failed for topic {TOPIC} - refusing to "
+                        "serve a fallback model; check the deploy logs above")
             else:
                 log("AI already imported; skipping ai.odin import")
 
@@ -118,8 +233,17 @@ def bootstrap():
 
             cfg = cli.load_config()
             proj = cli.load_json(project, {})
-            model_name = proj.get("model") or cfg.get("model", "")
-            model = cli.model_by_name(model_name) or cli.MODELS[0]
+            # The AI's real model wins (THOR = Qwen3 4B, baked in at
+            # deploy time / ODIN_MODEL). Never silently fall back to
+            # MODELS[0] (0.6B) when import/config state is broken.
+            model_name = EXPECTED_MODEL or proj.get("model") or cfg.get("model", "")
+            model = cli.model_by_name(model_name)
+            if model is None:
+                raise RuntimeError(
+                    f"unknown model {model_name!r} for {TOPIC}; set ODIN_MODEL "
+                    "to a catalogue model (e.g. 'Qwen3 4B') and redeploy")
+            if proj.get("model") and proj["model"] != model["name"]:
+                log(f"model pinned to {model['name']} (project said {proj['model']})")
             cfg["topic"] = TOPIC
             cfg["model"] = model["name"]
             path = Path(cfg.get("model_path") or
@@ -134,13 +258,26 @@ def bootstrap():
                           "/health is live, /ready turns 200 when done",
                           model=model["name"], total_bytes=expected,
                           downloaded_bytes=part.stat().st_size if part.exists() else 0)
+                _cleanup_disk(cli, model["file"])
+                free = _disk_free() or 0
+                have = part.stat().st_size if part.exists() else 0
+                need = max(0, expected - have) + 200 * 1024 * 1024
+                log(f"disk: {free / 1e9:.2f} GB free at {cli.HOME}, "
+                    f"need {need / 1e9:.2f} GB for {model['name']}")
+                if free < need:
+                    raise RuntimeError(
+                        f"Disk full: {model['name']} needs {need / 1e9:.2f} GB more "
+                        f"but only {free / 1e9:.2f} GB is free at {cli.HOME}. "
+                        "Attach/resize the persistent volume (mount path /data, "
+                        "10 GB+ recommended) in the host settings, then redeploy - "
+                        "bootstrap retries automatically and the download resumes.")
                 stop = threading.Event()
                 watcher = threading.Thread(
                     target=_watch_download, args=(part, expected, stop),
                     daemon=True)
                 watcher.start()
                 try:
-                    model, path = cli.download_or_fallback(model)
+                    path = cli.download(model)  # exact model, no 0.6B fallback
                 finally:
                     stop.set()
                 cfg["model"] = model["name"]
@@ -176,11 +313,13 @@ def bootstrap():
             raise RuntimeError("internal Odin API did not answer /health in 120s")
         except Exception as exc:
             traceback.print_exc()
-            set_state("retrying",
-                      f"bootstrap failed ({exc}); retrying in 20s. "
+            disk_full = "Disk full" in str(exc) or "No space left" in str(exc)
+            wait = 300 if disk_full else 20
+            set_state("disk-full" if disk_full else "retrying",
+                      f"bootstrap failed ({exc}); retrying in {wait}s. "
                       "/health stays live so the host does not kill the deploy",
                       error=str(exc)[:300])
-            time.sleep(20)
+            time.sleep(wait)
 
 
 class Handler(BaseHTTPRequestHandler):

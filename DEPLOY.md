@@ -12,8 +12,7 @@ only when the AI can answer (asks before that get a clean 503).
 ## Automated (default)
 `odin deploy online THOR` then pick a host: Odin checks your
 GitHub account, reuses this folder's existing origin repo when there
-is one (otherwise creates <ai>.odin.build) and pushes to it (Git LFS
-automatically when ai.odin is over 95 MB; a repo-create failure falls
+is one (otherwise creates <ai>.odin.build) and pushes to it (chunked parts automatically when ai.odin is over 95 MB - plain git, no Git LFS, because Railway/Docker builds do not fetch LFS objects and would ship a pointer; a repo-create failure falls
 back to pushing to the existing origin), deploys via the provider API/CLI when
 credentials exist (otherwise opens the exact prefilled page),
 generates ODIN_API_KEY, polls /health, and updates your Vercel
@@ -30,7 +29,7 @@ browser deploy with `--url https://your-service-url`.
 ### Railway - https://railway.app/new
 1. Push this folder to a GitHub repo.
 2. Open Railway -> New Project -> Deploy from GitHub repo -> pick it. The Dockerfile does the rest.
-3. In Variables add ODIN_API_KEY (any long secret). Copy the public URL from Settings -> Networking.
+3. In Variables add ODIN_API_KEY (any long secret). Attach a Volume mounted at /data (10 GB+; resize any small old volume). Copy the public URL from Settings -> Networking.
 
 ### Fly.io - https://fly.io/dashboard
 1. Install flyctl once from fly.io, then in this folder run: fly launch --no-deploy
@@ -63,4 +62,10 @@ tiers will fail or crawl - physics, not a bug. Free hackathon demo:
 model once (a few minutes) in the background - /health is live from
 the first seconds, so the host health check cannot time out on it;
 watch progress in the deploy logs or GET /health (state/percent).
-The persistent volume keeps the model for later boots.
+The persistent volume keeps the model for later boots: attach it at
+mount path /data (Railway: service -> Settings -> Volumes; 10 GB+
+recommended - the model alone is a few GB). ODIN_HOME=/data/.odin.
+"No space left on device" / state disk-full in /health means that
+volume is missing or too small: resize it and redeploy, the download
+resumes. A large ai.odin ships as ai.odin.part001... chunked parts
+and start.py reassembles + sha256-verifies the real file on boot.

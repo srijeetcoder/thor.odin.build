@@ -8,7 +8,8 @@ services:
       - .env
     environment:
       ODIN_ENV: production
+      ODIN_HOME: /data/.odin
     volumes:
-      - odin-data:/root/.odin
+      - odin-data:/data
 volumes:
   odin-data:
