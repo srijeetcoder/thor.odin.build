@@ -11,8 +11,10 @@ only when the AI can answer (asks before that get a clean 503).
 
 ## Automated (default)
 `odin deploy online THOR` then pick a host: Odin checks your
-GitHub account, creates/pushes the repo (Git LFS automatically when
-ai.odin is over 95 MB), deploys via the provider API/CLI when
+GitHub account, reuses this folder's existing origin repo when there
+is one (otherwise creates <ai>.odin.build) and pushes to it (Git LFS
+automatically when ai.odin is over 95 MB; a repo-create failure falls
+back to pushing to the existing origin), deploys via the provider API/CLI when
 credentials exist (otherwise opens the exact prefilled page),
 generates ODIN_API_KEY, polls /health, and updates your Vercel
 frontend env + redeploys with `--frontend <folder>`. Finish a
