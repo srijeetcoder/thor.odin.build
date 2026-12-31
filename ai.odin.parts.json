@@ -2,7 +2,7 @@
   "format": "odin-ai-parts",
   "version": 1,
   "size": 124355385,
-  "sha256": "5ffe309cc4f60ceb483ef36bda5890068abfc0b18ba19d4aba7e65cb8eb973e0",
+  "sha256": "651fb9973b16d6c2fe37851576d5bfe1169fb6301c3719e931bd8d1b50998831",
   "parts": [
     {
       "name": "ai.odin.part001",
